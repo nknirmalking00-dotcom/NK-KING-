@@ -1,0 +1,354 @@
+name: Build NK PRNT APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: कोड लाओ
+        uses: actions/checkout@v4
+
+      - name: Node.js सेटअप
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Java 17 सेटअप
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Android SDK सेटअप
+        uses: android-actions/setup-android@v3
+
+      - name: पूरा प्रोजेक्ट बनाओ (ऐप का पूरा कोड इसी स्टेप में है)
+        run: |
+          mkdir -p www
+          cat > package.json << 'EOF'
+          {
+            "name": "nk-prnt",
+            "private": true,
+            "version": "1.0.0",
+            "dependencies": {
+              "@capacitor/android": "^6.2.0",
+              "@capacitor/core": "^6.2.0"
+            },
+            "devDependencies": {
+              "@capacitor/cli": "^6.2.0",
+              "@capacitor/assets": "^3.0.5"
+            }
+          }
+          EOF
+          cat > capacitor.config.json << 'EOF'
+          {
+            "appId": "com.nk.prnt",
+            "appName": "NK PRNT",
+            "webDir": "www"
+          }
+          EOF
+          cat > www/index.html << 'APPHTML'
+          <!doctype html>
+          <html lang="hi">
+          <head>
+          <meta charset="UTF-8">
+          <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+          <title>NK PRNT</title>
+          <link rel="preconnect" href="https://fonts.googleapis.com">
+          <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Devanagari:wght@400;500;600;700&display=swap" rel="stylesheet">
+          <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+          <style>
+          *{box-sizing:border-box;margin:0;padding:0}
+          body{font-family:'Noto Sans Devanagari',system-ui,sans-serif;background:#eef0ff;color:#1e1b3a;overscroll-behavior:none}
+          button,input{font:inherit}
+          button{cursor:pointer;border:0}
+          .hidden{display:none!important}
+          .gate{min-height:100vh;display:grid;place-items:center;padding:20px;background:radial-gradient(circle at 20% 20%,#c7d2fe,transparent 45%),radial-gradient(circle at 80% 80%,#fbcfe8,transparent 45%),#eef0ff}
+          .gate-card{width:min(420px,100%);background:#fff;padding:36px 30px;border-radius:24px;box-shadow:0 24px 60px rgba(79,70,229,.15);text-align:center}
+          .gate-logo{font-size:52px}
+          .gate-card h1{font-size:24px;margin:8px 0 6px}
+          .gate-card p{color:#6b6889;margin-bottom:22px}
+          .gate-card input{width:100%;padding:14px 16px;border:2px solid #e4e3f5;border-radius:14px;outline:none}
+          .gate-card input:focus{border-color:#6366f1}
+          .gate-card button{width:100%;margin-top:14px;padding:14px;border-radius:14px;background:linear-gradient(135deg,#6366f1,#8b5cf6);color:#fff;font-weight:600}
+          .gate-card button:disabled{opacity:.5}
+          .gate-card small{display:block;margin-top:16px;color:#8b88a8;line-height:1.6}
+          .app{display:flex;height:100vh;height:100dvh;max-width:1180px;margin:auto;background:#fff;overflow:hidden}
+          .sidebar{width:250px;flex-shrink:0;padding:20px 16px;background:linear-gradient(180deg,#312e81,#4f46e5);color:#fff;display:flex;flex-direction:column}
+          .brand{font-size:19px;font-weight:700;display:flex;gap:10px;align-items:center;padding:0 6px 18px}
+          .room{display:flex;align-items:center;gap:10px;padding:12px;background:rgba(255,255,255,.11);border-radius:14px}
+          .room-dot{width:9px;height:9px;border-radius:50%;background:#4ade80}
+          .room b{display:block;font-size:14px}
+          .room small{font-size:11px;opacity:.7}
+          .net{margin-top:8px;padding:0 6px;font-size:11.5px;opacity:.85}
+          .side-title{margin:20px 6px 10px;font-size:12px;opacity:.65}
+          .people{display:flex;flex-direction:column;gap:4px;overflow-y:auto;max-height:220px}
+          .person{display:flex;align-items:center;gap:10px;padding:6px 8px;border-radius:10px;font-size:14px}
+          .person em{margin-left:auto;font-size:11px;font-style:normal;background:rgba(255,255,255,.17);padding:2px 8px;border-radius:20px}
+          .avatar-wrap{position:relative;display:inline-flex}
+          .live{position:absolute;right:-1px;bottom:-1px;width:10px;height:10px;background:#4ade80;border:2px solid #3b34a8;border-radius:50%}
+          .tip{margin-top:auto;font-size:12px;line-height:1.6;padding:12px;background:rgba(255,255,255,.08);border-radius:12px;opacity:.85}
+          .link-btn{margin-top:10px;background:none;color:#c7d2fe;font-size:13px;text-align:left;padding:4px 6px}
+          .avatar{width:36px;height:36px;flex-shrink:0;border-radius:12px;display:grid;place-items:center;color:#fff;font-weight:700}
+          .avatar.small{width:30px;height:30px;border-radius:10px;font-size:14px}
+          .chat{flex:1;display:flex;flex-direction:column;min-width:0}
+          .topbar{display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid #eeeef7}
+          .topbar h2{font-size:17px}
+          .topbar span{font-size:12px;color:#8b88a8}
+          .ghost-btn{border:1px solid #e4e3f5;background:#fff;padding:8px 14px;border-radius:10px;font-size:13px;color:#5b5880}
+          .messages{flex:1;overflow-y:auto;padding:20px 16px 8px;background:linear-gradient(180deg,#fafaff,#fff)}
+          .empty{height:100%;display:grid;place-content:center;text-align:center;color:#8b88a8}
+          .empty .big{font-size:44px}
+          .empty h3{color:#1e1b3a;margin:8px 0 4px}
+          .empty p{font-size:14px}
+          .row{display:flex;gap:10px;margin-bottom:12px;align-items:flex-end}
+          .row.grouped{margin-bottom:5px}
+          .row.grouped .avatar{visibility:hidden}
+          .row.mine{flex-direction:row-reverse}
+          .bubble-wrap{max-width:min(75%,520px);display:flex;flex-direction:column}
+          .row.mine .bubble-wrap{align-items:flex-end}
+          .sender{font-size:12px;font-weight:600;margin:0 0 4px 4px}
+          .bubble{padding:11px 15px;border-radius:16px 16px 16px 4px;background:#f0effb;line-height:1.55;white-space:pre-wrap;word-break:break-word;font-size:14.5px}
+          .row.mine .bubble{background:linear-gradient(135deg,#6366f1,#8b5cf6);color:#fff;border-radius:16px 16px 4px 16px}
+          .bubble-wrap time{font-size:10.5px;color:#a3a0bb;margin:4px 4px 0}
+          .typing{font-size:13px;color:#8b88a8;padding:4px 0 10px 46px}
+          .composer{padding:10px 16px calc(12px + env(safe-area-inset-bottom));border-top:1px solid #eeeef7}
+          .emojis{display:flex;gap:2px;margin-bottom:8px;flex-wrap:wrap}
+          .emojis button{background:none;font-size:18px;padding:3px 6px;border-radius:8px}
+          .input-row{display:flex;gap:10px}
+          .input-row input{flex:1;min-width:0;padding:13px 16px;border:2px solid #e4e3f5;border-radius:14px;outline:none}
+          .input-row input:focus{border-color:#a5b4fc}
+          .send{padding:13px 20px;border-radius:14px;color:#fff;font-weight:600;background:linear-gradient(135deg,#6366f1,#8b5cf6);white-space:nowrap}
+          .send:disabled{opacity:.45}
+          @media(max-width:760px){
+          .app{flex-direction:column}
+          .sidebar{width:100%;padding:10px 14px;flex-direction:row;align-items:center;gap:12px;overflow-x:auto}
+          .brand{padding:0;font-size:16px}
+          .room,.side-title,.tip,.link-btn,.net{display:none}
+          .people{flex-direction:row;gap:6px;max-height:none}
+          .pname,.person em{display:none}
+          .topbar{padding:10px 14px}
+          .messages{padding:14px 12px 6px}
+          .composer{padding:8px 12px calc(10px + env(safe-area-inset-bottom))}
+          }
+          </style>
+          </head>
+          <body>
+          <div id="gate" class="gate">
+            <form class="gate-card" id="gateForm">
+              <div class="gate-logo">🕉️</div>
+              <h1>NK PRNT में आइए</h1>
+              <p>नाम डालिए और चैट शुरू कीजिए 👋</p>
+              <input id="nameInput" placeholder="आपका नाम…" maxlength="24" autocomplete="off">
+              <button type="submit" id="joinBtn" disabled>शुरू करें →</button>
+              <small>💡 इंटरनेट चालू रखें — दूसरे फ़ोन से भी लाइव चैट होगी। इसी ब्राउज़र के दूसरे टैब में भी चलेगी।</small>
+            </form>
+          </div>
+          <div id="appEl" class="app hidden">
+            <aside class="sidebar">
+              <div class="brand"><span>🕉️</span> NK PRNT</div>
+              <div class="room"><span class="room-dot"></span><div><b># सामान्य</b><small>सबका कमरा</small></div></div>
+              <div class="net" id="netStatus">🌐 जुड़ रहे हैं…</div>
+              <div class="side-title">ऑनलाइन — <span id="onlineCount">1</span></div>
+              <div class="people" id="people"></div>
+              <div class="tip">✨ दूसरा फ़ोन/टैब खोलकर अलग नाम डालें — संदेश तुरंत दोनों तरफ़ दिखेंगे।</div>
+              <button class="link-btn" id="changeName">नाम बदलें</button>
+            </aside>
+            <main class="chat">
+              <header class="topbar">
+                <div><h2># सामान्य</h2><span><span id="statOnline">1</span> ऑनलाइन • <span id="statMsg">0</span> संदेश</span></div>
+                <button class="ghost-btn" id="clearBtn">🧹 साफ़ करें</button>
+              </header>
+              <div class="messages" id="msgBox">
+                <div class="empty" id="empty"><div class="big">🗨️</div><h3>अभी कोई बात नहीं हुई</h3><p>पहला संदेश भेजिए 😄</p></div>
+                <div id="msgList"></div>
+                <div class="typing hidden" id="typing"></div>
+              </div>
+              <div class="composer">
+                <div class="emojis" id="emojis"></div>
+                <div class="input-row">
+                  <input id="draft" placeholder="संदेश लिखिए…" maxlength="500" autocomplete="off">
+                  <button class="send" id="sendBtn" disabled>भेजें ➤</button>
+                </div>
+              </div>
+            </main>
+          </div>
+          <script>
+          const $=function(id){return document.getElementById(id)}
+          const MSG_KEY='nk.msg.v1',NAME_KEY='nk.name',BC='nk.bc.v1',TOPIC='nkprnt/room/main/v1'
+          const ALIVE_MS=12000,PING_MS=4000,TYPING_MS=2200
+          const COLORS=['#6366f1','#ec4899','#f59e0b','#10b981','#06b6d4','#8b5cf6']
+          const EM=['😀','😂','❤️','👍','🎉','🙏','🔥','🤝']
+          const uid=function(){return Math.random().toString(36).slice(2)+Date.now().toString(36)}
+          let tabId=sessionStorage.getItem('nk.tab')
+          if(!tabId){tabId=uid();sessionStorage.setItem('nk.tab',tabId)}
+          const me={id:tabId,name:''}
+          let bc=null,client=null,peers=new Map(),typers=new Map(),lastTyping=0,stopTimer=null
+          let messages=[]
+          function esc(s){const d=document.createElement('div');d.textContent=s;return d.innerHTML}
+          function colorOf(s){s=s||'?';let a=0;for(const ch of s)a+=ch.charCodeAt(0);return COLORS[a%COLORS.length]}
+          function timeFmt(ts){return new Date(ts).toLocaleTimeString('hi-IN',{hour:'2-digit',minute:'2-digit'})}
+          function avatarHTML(n,small){return '<span class="avatar'+(small?' small':'')+'" style="background:'+colorOf(n)+'">'+esc((n||'?')[0])+'</span>'}
+          function load(){try{const v=JSON.parse(localStorage.getItem(MSG_KEY));messages=Array.isArray(v)?v.slice(-300):[]}catch(e){messages=[]}}
+          function save(){try{localStorage.setItem(MSG_KEY,JSON.stringify(messages))}catch(e){}}
+          function scrollBottom(){const b=$('msgBox');b.scrollTop=b.scrollHeight}
+          function setStatus(s){$('netStatus').textContent=s}
+          function renderMessages(){
+            $('empty').classList.toggle('hidden',messages.length>0)
+            $('statMsg').textContent=messages.length
+            let h=''
+            for(let i=0;i<messages.length;i++){
+              const m=messages[i],mine=m.uid===me.id,p=messages[i-1]
+              const grouped=p&&p.uid===m.uid&&(m.ts-p.ts)<60000
+              h+='<div class="row'+(mine?' mine':'')+(grouped?' grouped':'')+'">'
+              if(!mine)h+=avatarHTML(m.name)
+              h+='<div class="bubble-wrap">'
+              if(!mine&&!grouped)h+='<span class="sender" style="color:'+colorOf(m.name)+'">'+esc(m.name)+'</span>'
+              h+='<div class="bubble">'+esc(m.text)+'</div><time>'+timeFmt(m.ts)+'</time></div></div>'
+            }
+            $('msgList').innerHTML=h
+            scrollBottom()
+          }
+          function renderPeople(){
+            const arr=[{id:me.id,name:me.name,me:true}]
+            peers.forEach(function(v,k){arr.push({id:k,name:v.name})})
+            $('onlineCount').textContent=arr.length
+            $('statOnline').textContent=arr.length
+            let h=''
+            arr.forEach(function(p){
+              h+='<div class="person"><span class="avatar-wrap">'+avatarHTML(p.name,true)+'<i class="live"></i></span><span class="pname">'+esc(p.name)+'</span>'+(p.me?'<em>आप</em>':'')+'</div>'
+            })
+            $('people').innerHTML=h
+          }
+          function renderTyping(){
+            const t=[];typers.forEach(function(v){t.push(v.name)})
+            const el=$('typing')
+            if(t.length){el.classList.remove('hidden');el.textContent=t.join(', ')+' टाइप कर रहे हैं…'}
+            else{el.classList.add('hidden')}
+          }
+          function append(msg){
+            for(const m of messages)if(m.id===msg.id)return
+            messages.push(msg)
+            if(messages.length>300)messages=messages.slice(-300)
+            save();renderMessages()
+          }
+          function post(type,extra){
+            const data=Object.assign({type:type,from:me.id,name:me.name},extra||{})
+            if(client&&client.connected){client.publish(TOPIC,JSON.stringify(data))}
+            else if(bc){bc.postMessage(data)}
+          }
+          function handle(d){
+            if(!d||d.from===me.id)return
+            if(d.type==='hello'){peers.set(d.from,{name:d.name,ts:Date.now()});post('ping');renderPeople()}
+            else if(d.type==='ping'){peers.set(d.from,{name:d.name,ts:Date.now()});renderPeople()}
+            else if(d.type==='bye'){peers.delete(d.from);typers.delete(d.from);renderPeople();renderTyping()}
+            else if(d.type==='message'){if(d.msg)append(d.msg)}
+            else if(d.type==='typing'){if(d.isTyping){typers.set(d.from,{name:d.name,ts:Date.now()})}else{typers.delete(d.from)}renderTyping()}
+            else if(d.type==='clear'){localStorage.removeItem(MSG_KEY);messages=[];renderMessages()}
+          }
+          function startBC(){
+            if(!('BroadcastChannel' in window))return
+            bc=new BroadcastChannel(BC)
+            bc.onmessage=function(e){handle(e.data)}
+          }
+          function startNet(){
+            if(typeof mqtt==='undefined'){setStatus('🌐 ऑफ़लाइन — सिर्फ़ इसी डिवाइस के टैब');return}
+            try{
+              client=mqtt.connect('wss://broker.emqx.io:8084/mqtt',{clientId:'nk-'+uid(),clean:true,connectTimeout:6000,reconnectPeriod:3000,keepalive:30})
+              client.on('connect',function(){client.subscribe(TOPIC);setStatus('🌐 लाइव — दूसरे फ़ोन से भी चैट चलेगी ✅');post('hello')})
+              client.on('message',function(t,p){try{handle(JSON.parse(p.toString()))}catch(e){}})
+              client.on('close',function(){setStatus('🌐 दोबारा जुड़ रहे हैं…')})
+              client.on('error',function(){})
+            }catch(e){setStatus('🌐 ऑफ़लाइन')}
+          }
+          function join(n){
+            me.name=n
+            localStorage.setItem(NAME_KEY,n)
+            $('gate').classList.add('hidden')
+            $('appEl').classList.remove('hidden')
+            load();renderMessages();renderPeople()
+            startBC();startNet()
+            setInterval(function(){post('ping')},PING_MS)
+            setInterval(function(){
+              const now=Date.now()
+              let changed=false
+              peers.forEach(function(v,k){if(now-v.ts>ALIVE_MS){peers.delete(k);changed=true}})
+              typers.forEach(function(v,k){if(now-v.ts>TYPING_MS){typers.delete(k);changed=true}})
+              if(changed){renderPeople();renderTyping()}
+            },1500)
+            $('draft').focus()
+          }
+          function send(){
+            const t=$('draft').value.trim()
+            if(!t)return
+            const msg={id:uid(),text:t,name:me.name,uid:me.id,ts:Date.now()}
+            append(msg)
+            post('message',{msg:msg})
+            post('typing',{isTyping:false})
+            $('draft').value=''
+            $('sendBtn').disabled=true
+            $('draft').focus()
+          }
+          $('nameInput').addEventListener('input',function(e){$('joinBtn').disabled=!e.target.value.trim()})
+          $('gateForm').addEventListener('submit',function(e){e.preventDefault();const n=$('nameInput').value.trim();if(n)join(n)})
+          $('draft').addEventListener('input',function(e){
+            $('sendBtn').disabled=!e.target.value.trim()
+            const now=Date.now()
+            if(now-lastTyping>1200){lastTyping=now;post('typing',{isTyping:true})}
+            clearTimeout(stopTimer)
+            stopTimer=setTimeout(function(){post('typing',{isTyping:false})},1500)
+          })
+          $('draft').addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();send()}})
+          $('sendBtn').addEventListener('click',send)
+          $('emojis').innerHTML=EM.map(function(e){return '<button type="button">'+e+'</button>'}).join('')
+          $('emojis').addEventListener('click',function(e){
+            if(e.target.tagName==='BUTTON'){
+              $('draft').value+=e.target.textContent
+              $('sendBtn').disabled=!$('draft').value.trim()
+              $('draft').focus()
+            }
+          })
+          $('clearBtn').addEventListener('click',function(){
+            if(confirm('पूरी चैट मिटा दें?')){
+              localStorage.removeItem(MSG_KEY);messages=[];renderMessages();post('clear')
+            }
+          })
+          $('changeName').addEventListener('click',function(){localStorage.removeItem(NAME_KEY);location.reload()})
+          window.addEventListener('beforeunload',function(){post('bye')})
+          window.addEventListener('storage',function(e){if(e.key===MSG_KEY){load();renderMessages()}})
+          const saved=localStorage.getItem(NAME_KEY)
+          if(saved){join(saved)}else{$('gate').classList.remove('hidden')}
+          </script>
+          </body>
+          </html>
+          APPHTML
+
+      - name: npm install
+        run: npm install
+
+      - name: Android प्रोजेक्ट बनाओ
+        run: npx cap add android
+
+      - name: वेब कोड सिंक करो
+        run: npx cap sync android
+
+      - name: लोगो लगाओ (अगर assets अपलोड किए हैं)
+        if: ${{ hashFiles('assets/*.png') != '' }}
+        run: npx @capacitor/assets generate --android
+        continue-on-error: true
+
+      - name: gradlew को executable बनाओ
+        run: chmod +x android/gradlew
+
+      - name: APK बिल्ड
+        run: cd android && ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: APK अपलोड
+        uses: actions/upload-artifact@v4
+        with:
+          name: NK-PRNT-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
